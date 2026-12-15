@@ -63,7 +63,7 @@ canvas{display:block;width:100%;aspect-ratio:320/224;image-rendering:pixelated;i
 kbd{background:#ffffff1f;border-radius:4px;padding:1px 6px;font:12px Rubik,sans-serif;color:#fff}
 </style>
 <style>#share{margin-top:14px;background:#4cc9f022;border:2px solid #4cc9f0;border-radius:12px;padding:12px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}#share[hidden]{display:none}#share b{font:9px "Press Start 2P",monospace;color:#4cc9f0}#shareUrl{flex:1;font-size:14px;overflow-wrap:anywhere}#share button{font:10px "Press Start 2P",monospace;background:#4cc9f0;color:#0b1726;border:0;border-radius:8px;padding:10px 12px;min-height:40px;cursor:pointer}</style>
-<div id="share" hidden><b>INVITA:</b><span id="shareUrl"></span><button id="copyUrl" type="button">COPIAR</button></div>
+<div id="share" hidden><b>INVITA CON ESTE ENLACE:</b><span id="shareUrl"></span><button id="copyUrl" type="button">COPIAR</button></div>
 <div class="pad" id="pad">
 <div class="g"><button class="dir" data-k="l" aria-label="Izquierda">◀</button><button class="dir" data-k="r" aria-label="Derecha">▶</button></div>
 <div class="g"><button class="c" data-k="b" aria-label="Freno">FRENO</button><button class="b" data-k="i" aria-label="Usar objeto">OBJ</button><button class="a" data-k="g" aria-label="Acelerar y aceptar">A</button></div>
@@ -71,7 +71,7 @@ kbd{background:#ffffff1f;border-radius:4px;padding:1px 6px;font:12px Rubik,sans-
 <div class="help">
 <div><b>MANEJAR</b><kbd>←</kbd> <kbd>→</kbd> girar · <kbd>↑</kbd> o <kbd>Z</kbd> acelerar · <kbd>↓</kbd> frenar</div>
 <div><b>OBJETOS</b><kbd>Espacio</kbd> o <kbd>X</kbd>: turbo, cohete al rival de adelante o mancha de aceite</div>
-<div><b>EN LINEA</b>Elige EN LINEA: se crea una sala con código. Manda el enlace a tus amigos; el primero en la sala arranca la carrera.</div>
+<div><b>EN LINEA</b>Elige EN LINEA: se crea una sala con código. Manda el enlace (con el código) a tus amigos; quien creó la sala arranca la carrera.</div>
 <div><b>MENUS</b><kbd>Enter</kbd> aceptar · <kbd>P</kbd> pausa · <kbd>M</kbd> sonido. En celular acelera solo.</div>
 </div>
 </div>
@@ -196,38 +196,44 @@ let room=null,online=false,amHost=false,myPeer=null,PEERS=[],raceId=null,lastGo=
 let seenHits=new Set(),consumed=new Set(),myHits=[],myUsed=[];
 const rid=()=>Math.random().toString(36).slice(2,9);
 let roomState='idle',roomCode='';
+const ICE={config:{iceServers:[{urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302','stun:stun.cloudflare.com:3478']},
+ {urls:['turn:openrelay.metered.ca:80','turn:openrelay.metered.ca:443','turn:openrelay.metered.ca:443?transport=tcp'],username:'openrelayproject',credential:'openrelayproject'}]}};
 function ensureRoom(){if(room)return;
  let code=(location.hash||'').replace('#','').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6);
  if(!code){code=Array.from({length:4},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random()*32)]).join('');try{history.replaceState(null,'','#'+code)}catch(e){location.hash=code}}
  roomCode=code;roomState='wait';showShare();
- const HID='turboamigos-gp-'+code,me=Math.random().toString(36).slice(2,10),st=new Map();let mine={},pr=null,hub=false,host=null;const conns=new Set();
+ const HID='turboamigos-gp-'+code,me=Math.random().toString(36).slice(2,10),st=new Map();let mine={},pr=null,hub=false,host=null,tmr=0;const conns=new Set();
  const bc=(m,ex)=>{for(const c of conns)if(c.open&&c!==ex)try{c.send(m)}catch(e){}};
  const send=()=>{const m={t:'p',id:me,p:mine};if(hub)bc(m);else if(host&&host.open)try{host.send(m)}catch(e){}};
  const onMsg=(m,c)=>{if(!m||typeof m!=='object'||typeof m.id!=='string')return;
   if(m.t==='p'){st.set(m.id,{p:m.p&&typeof m.p==='object'?m.p:{},t:Date.now()});if(hub){c._id=m.id;bc(m,c)}}else if(m.t==='bye')st.delete(m.id)};
- const fail=()=>{roomState='none'};
- function beHub(){pr=new Peer(HID);
+ const kill=()=>{clearTimeout(tmr);try{pr&&pr.destroy()}catch(e){}pr=null;host=null;hub=false};
+ const retry=(ms)=>{kill();st.clear();setTimeout(beHub,ms)};
+ function beHub(){pr=new Peer(HID,ICE);
   pr.on('open',()=>{hub=true;roomState='ok';send()});
   pr.on('connection',c=>{c.on('open',()=>{conns.add(c);c.send({t:'p',id:me,p:mine});for(const [k,v] of st)c.send({t:'p',id:k,p:v.p})});
    c.on('data',m=>onMsg(m,c));c.on('close',()=>{conns.delete(c);if(c._id){st.delete(c._id);bc({t:'bye',id:c._id})}})});
-  pr.on('error',e=>{if(e.type==='unavailable-id'){pr.destroy();beClient()}else if(!hub)fail()})}
- function beClient(){pr=new Peer();
-  pr.on('open',()=>{host=pr.connect(HID,{serialization:'json'});
-   host.on('open',()=>{roomState='ok';send()});host.on('data',m=>onMsg(m,host));
-   host.on('close',()=>{st.clear();host=null;try{pr.destroy()}catch(e){}roomState='wait';setTimeout(beHub,300+Math.random()*1500)})});
-  pr.on('error',e=>{if(e.type==='peer-unavailable'){try{pr.destroy()}catch(x){}setTimeout(beHub,300+Math.random()*800)}else if(roomState!=='ok')fail()})}
- room={peers(){const a=[{peer:me,sameTab:true,isMe:true,kind:'viewer',guest:false,by:null,presence:mine,updatedAt:Date.now()}];for(const [k,v] of st)if(k!==me)a.push({peer:k,sameTab:false,isMe:false,kind:'viewer',guest:false,by:null,presence:v.p,updatedAt:v.t});return a},
+  pr.on('disconnected',()=>{if(hub)try{pr.reconnect()}catch(e){}});
+  pr.on('error',e=>{if(e.type==='unavailable-id'){kill();beClient()}else if(!hub){roomState='fail';retry(3000)}})}
+ function beClient(){pr=new Peer(ICE);
+  pr.on('open',()=>{host=pr.connect(HID,{serialization:'json',reliable:true});
+   tmr=setTimeout(()=>{if(!host||!host.open){roomState='fail';retry(2500)}},12000);
+   host.on('open',()=>{clearTimeout(tmr);roomState='ok';send()});host.on('data',m=>onMsg(m,host));
+   host.on('close',()=>{if(roomState==='ok')roomState='wait';retry(300+Math.random()*1500)})});
+  pr.on('error',e=>{if(e.type==='peer-unavailable')retry(300+Math.random()*800);else{roomState='fail';retry(3000)}})}
+ room={isHub:()=>hub,
+  peers(){const a=[{peer:me,sameTab:true,isMe:true,kind:'viewer',guest:false,by:null,presence:mine,updatedAt:Date.now()}];for(const [k,v] of st)if(k!==me)a.push({peer:k,sameTab:false,isMe:false,kind:'viewer',guest:false,by:null,presence:v.p,updatedAt:v.t});return a},
   presence(p){mine=Object.assign({},mine,p);for(const k in p)if(p[k]===null)delete mine[k];send();return Promise.resolve()}};
  addEventListener('pagehide',()=>{try{pr&&pr.destroy()}catch(e){}});
  setInterval(send,1000);
- if(typeof Peer==='undefined'){fail();return}
+ if(typeof Peer==='undefined'){roomState='none';return}
  beHub()}
-function showShare(){const el=document.getElementById('share');if(!el)return;el.hidden=false;const u=location.href;document.getElementById('shareUrl').textContent=u;}
+function showShare(){const el=document.getElementById('share');if(!el)return;el.hidden=false;document.getElementById('shareUrl').textContent=location.href}
 
 const lobbyPeers=()=>PEERS.filter(p=>p.kind==='viewer'&&p.presence&&p.presence.m==='lobby').sort((a,b)=>a.peer<b.peer?-1:1);
 const takenRacers=()=>PEERS.filter(p=>!p.sameTab&&p.presence&&(p.presence.m==='lobby'||p.presence.m==='race')).map(p=>p.presence.r);
 const pack=r=>[Math.round(r.dist),+r.x.toFixed(3),Math.round(r.speed),r.steer,+Math.max(0,r.spinT).toFixed(2),+r.boostT.toFixed(2),r.done?1:0,+r.time.toFixed(2)];
-function publish(){if(!room)return;const P={v:1,m:net.m,r:net.r??null,g:net.g||null,go:net.go||null};
+function publish(){if(!room)return;const P={v:1,m:net.m,r:net.r??null,g:net.g||null,go:net.go||null,hub:room.isHub&&room.isHub()?1:0};
  if(net.m==='race'&&player){P.k=pack(player);P.o=oils.filter(o=>o.id).slice(-6).map(o=>[o.id,Math.round(o.z),+o.offset.toFixed(2)]);P.h=myHits.slice(-6);P.u=myUsed.slice(-10);
   if(amHost)P.ai=racers.filter(r=>!r.peer&&!r.remote).map(r=>[r.idx,...pack(r)])}
  room.presence(P).catch(()=>{})}
@@ -372,12 +378,12 @@ function update(dt){
   if(pressed.esc){state='title';return}
   if(go){if(modeSel===1){ensureRoom();if(roomState==='none'){netMsg='none';sfxP('bump');return}}netMsg='';online=modeSel===1;state='select';sfxP('box')}return}
  if(state==='lobby'){simWorld(dt);
-  const lob=lobbyPeers();const host=lob.length&&lob[0].peer===myPeer;
+  const lob=lobbyPeers();const host=roomState==='ok'&&room&&room.isHub();
   for(const p of PEERS){const g=p.presence&&p.presence.go;if(p.sameTab||!g||!g.id||g.id===lastGo||!Array.isArray(g.l))continue;
    if(g.l.some(e=>Array.isArray(e)&&e[0]===myPeer)&&p.presence.m==='race'){lastGo=g.id;startOnline(g,false);return}}
   if(pressed.esc||pressed.b){leaveOnline();return}
   if(host&&(pressed.ok||pressed.i||pressed.g||tap&&tap.y>180)){
-   const used=new Set(),pl=[];for(const p of lob){let r=clamp((p.presence.r|0),0,4);if(used.has(r))r=[0,1,2,3,4].find(i=>!used.has(i));used.add(r);pl.push([p.peer,r])}
+   const used=new Set(),pl=[];for(const p of lob.slice(0,5)){let r=clamp((p.presence.r|0),0,4);if(used.has(r))r=[0,1,2,3,4].find(i=>!used.has(i));used.add(r);pl.push([p.peer,r])}
    const ai=[0,1,2,3,4].filter(i=>!used.has(i)).map(r=>[0,r]);for(let i=pl.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[pl[i],pl[j]]=[pl[j],pl[i]]}
    const go={id:rid(),l:ai.concat(pl)};lastGo=go.id;startOnline(go,true)}return}
  if(state==='select'){simWorld(dt);
@@ -478,15 +484,15 @@ function draw(){
   if(netMsg){center('NO SE PUEDE CONECTAR EN LINEA.',188,'#ff7a9c',6);center('REVISA TU INTERNET Y RECARGA',200,'#ff7a9c',6)}else center(TOUCH?'TOCA PARA ELEGIR':'FLECHAS + ENTER',196,'#fff',8)}
  else if(state==='lobby'){ctx.fillStyle='#120a28e6';ctx.fillRect(0,0,W,H);center('SALA EN LINEA',8,'#ffcc33',16);
   const lob=lobbyPeers(),inRace=PEERS.filter(p=>p.presence&&p.presence.m==='race').length;
-  T('SALA '+roomCode,W/2,28,'#4cc9f0',8,'center');
-  if(roomState==='none'){center('NO SE PUDO CONECTAR',80,'#ff7a9c',8);center('REVISA TU INTERNET Y RECARGA',96,'#fff',6)}
-  else if(!room||!myPeer||!lob.length)center('CONECTANDO'+'.'.repeat(1+Math.floor(tt*2)%3),90,'#fff',8);
-  lob.slice(0,5).forEach((p,i)=>{const y=44+i*24,r=RACERS[clamp(p.presence.r|0,0,4)],me=p.sameTab;if(me){ctx.fillStyle='#ffcc3333';ctx.fillRect(30,y-3,W-60,22)}
-   faceAt(r,40,y-1,18);T(r.name,66,y+4,r.color,8);T(i===0?'ANFITRION':'',W-36,y+4,'#ffcc33',6,'right');if(me)T('TU',W-36,y+12,'#fff',6,'right')});
+  T('SALA '+roomCode,W/2,28,'#4cc9f0',8,'center');const dots='.'.repeat(1+Math.floor(tt*2)%3);
+  if(roomState==='fail'){center('NO SE PUDO ENTRAR A LA SALA',80,'#ff7a9c',8);center('REINTENTANDO'+dots,98,'#fff',6);center('SI SIGUE ASI, PRUEBA OTRA RED (WIFI / DATOS)',110,'#fff',6)}
+  else if(roomState!=='ok'||!myPeer)center('CONECTANDO A LA SALA'+dots,90,'#fff',8);
+  else lob.slice(0,5).forEach((p,i)=>{const y=44+i*24,r=RACERS[clamp(p.presence.r|0,0,4)],me=p.sameTab;if(me){ctx.fillStyle='#ffcc3333';ctx.fillRect(30,y-3,W-60,22)}
+   faceAt(r,40,y-1,18);T(r.name,66,y+4,r.color,8);T(p.presence.hub?'ANFITRION':'',W-36,y+4,'#ffcc33',6,'right');if(me)T('TU',W-36,y+12,'#fff',6,'right')});
   if(lob.length>5)center('+'+(lob.length-5)+' MAS ESPERANDO',160,'#aaa',6);
-  if(inRace)center(inRace+' JUGANDO UNA CARRERA AHORA',168,'#aaa',6);
-  const host=lob.length&&lob[0].peer===myPeer;const bl=Math.floor(tt*2)%2;
-  center(host?(TOUCH?'BOTON A: EMPEZAR CARRERA':'ENTER: EMPEZAR CARRERA'):'ESPERANDO AL ANFITRION...',184,host&&bl?'#ffcc33':'#fff',8);
+  const ok=roomState==='ok',host=ok&&room.isHub(),hubP=PEERS.find(p=>p.presence&&p.presence.hub),hubRacing=hubP&&hubP.presence.m==='race',bl=Math.floor(tt*2)%2;
+  if(ok&&inRace)center(inRace+' EN CARRERA AHORA - ENTRAS EN LA SIGUIENTE',168,'#aaa',6);
+  if(ok)center(host?(TOUCH?'BOTON A: EMPEZAR CARRERA':'ENTER: EMPEZAR CARRERA'):hubRacing?'CARRERA EN CURSO, ESPERA'+dots:'ESPERANDO AL ANFITRION'+dots,184,host&&bl?'#ffcc33':'#fff',8);
   center(TOUCH?'FRENO: SALIR':'ESC: SALIR',202,'#aaa',6)}
  else if(state==='select'){ctx.fillStyle='#120a28e6';ctx.fillRect(0,0,W,H);center('ELIGE TU PILOTO',12,'#ffcc33',8);
   RACERS.forEach((r,i)=>{const x=14+i*60,y=34,on=i===sel;ctx.fillStyle=on?(Math.floor(tt*6)%2?'#ffcc33':'#fff'):'#3a3160';ctx.fillRect(x,y,52,56);ctx.fillStyle=r.color;ctx.fillRect(x+3,y+3,46,46);ctx.drawImage(r.face,x+4,y+4,44,44);if(online&&takenRacers().includes(i)){ctx.fillStyle='#000a';ctx.fillRect(x+3,y+3,46,46);T('OCUP.',x+26,y+22,'#ff7a9c',6,'center')}
