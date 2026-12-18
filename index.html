@@ -56,18 +56,18 @@ canvas{display:block;width:100%;aspect-ratio:320/224;image-rendering:pixelated;i
 .pad .dir{background:#463f66;border-radius:16px}
 .pad .a{background:#2fb86a}.pad .b{background:#e8407a}.pad .c{background:#3a7bd5;font-size:9px}
 .pad button.on{transform:translateY(3px);box-shadow:0 2px 0 #0008;filter:brightness(1.25)}
-@media (pointer:coarse){.pad{display:grid}}
+@media (pointer:coarse){.pad{display:grid}header{padding:8px 10px 4px}header p{display:none}h1{font-size:18px}.wrap{padding:6px 8px 20px}.bezel{padding:8px;border-radius:14px}.bar{margin-top:6px}.bar .brand,.bar .led{display:none}.bar button{padding:8px 10px;min-height:36px}canvas{width:min(100%,calc((100svh - 230px)*320/224));margin:0 auto}.screen{display:flex;justify-content:center}}
 .help{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-top:18px}
 .help div{background:#ffffff0d;border-radius:12px;padding:12px 14px;font-size:14px;color:#d9cdf5}
 .help b{display:block;font:9px/1.6 "Press Start 2P",monospace;color:var(--acc);margin-bottom:6px}
 kbd{background:#ffffff1f;border-radius:4px;padding:1px 6px;font:12px Rubik,sans-serif;color:#fff}
 </style>
-<style>#share{margin-top:14px;background:#4cc9f022;border:2px solid #4cc9f0;border-radius:12px;padding:12px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}#share[hidden]{display:none}#share b{font:9px "Press Start 2P",monospace;color:#4cc9f0}#shareUrl{flex:1;font-size:14px;overflow-wrap:anywhere}#share button{font:10px "Press Start 2P",monospace;background:#4cc9f0;color:#0b1726;border:0;border-radius:8px;padding:10px 12px;min-height:40px;cursor:pointer}</style>
-<div id="share" hidden><b>INVITA CON ESTE ENLACE:</b><span id="shareUrl"></span><button id="copyUrl" type="button">COPIAR</button></div>
 <div class="pad" id="pad">
 <div class="g"><button class="dir" data-k="l" aria-label="Izquierda">◀</button><button class="dir" data-k="r" aria-label="Derecha">▶</button></div>
 <div class="g"><button class="c" data-k="b" aria-label="Freno">FRENO</button><button class="b" data-k="i" aria-label="Usar objeto">OBJ</button><button class="a" data-k="g" aria-label="Acelerar y aceptar">A</button></div>
 </div>
+<style>#share{margin-top:14px;background:#4cc9f022;border:2px solid #4cc9f0;border-radius:12px;padding:12px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}#share[hidden]{display:none}#share b{font:9px "Press Start 2P",monospace;color:#4cc9f0}#shareUrl{flex:1;font-size:14px;overflow-wrap:anywhere}#share small{flex-basis:100%;color:#bfe9f7;font-size:13px}#shareUrl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#share button{font:10px "Press Start 2P",monospace;background:#4cc9f0;color:#0b1726;border:0;border-radius:8px;padding:10px 12px;min-height:40px;cursor:pointer}</style>
+<div id="share" hidden><b>INVITA CON ESTE ENLACE:</b><span id="shareUrl"></span><button id="copyUrl" type="button">COPIAR</button><small>El anfitrion debe dejar el juego abierto: copia el enlace, mandalo y regresa rapido.</small></div>
 <div class="help">
 <div><b>MANEJAR</b><kbd>←</kbd> <kbd>→</kbd> girar · <kbd>↑</kbd> o <kbd>Z</kbd> acelerar · <kbd>↓</kbd> frenar</div>
 <div><b>OBJETOS</b><kbd>Espacio</kbd> o <kbd>X</kbd>: turbo, cohete al rival de adelante o mancha de aceite</div>
@@ -202,30 +202,32 @@ function ensureRoom(){if(room)return;
  let code=(location.hash||'').replace('#','').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6);
  if(!code){code=Array.from({length:4},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random()*32)]).join('');try{history.replaceState(null,'','#'+code)}catch(e){location.hash=code}}
  roomCode=code;roomState='wait';showShare();
- const HID='turboamigos-gp-'+code,me=Math.random().toString(36).slice(2,10),st=new Map();let mine={},pr=null,hub=false,host=null,tmr=0;const conns=new Set();
+ const HID='turboamigos-gp-'+code,me=Math.random().toString(36).slice(2,10),st=new Map();let mine={},pr=null,hub=false,host=null,tmr=0,lastHeard=0,tries=0;const conns=new Set();window.netDbg=()=>JSON.stringify({id:pr&&pr.id,hub,host:host&&host.peer,hopen:host&&host.open,conns:conns.size,st:[...st.keys()],tries,roomState});window.netInfo=()=>(hub?'ANFITRION':host&&host.open?'CONECTADO':'BUSCANDO SALA')+(tries?' - INTENTO '+tries:'');
  const bc=(m,ex)=>{for(const c of conns)if(c.open&&c!==ex)try{c.send(m)}catch(e){}};
  const send=()=>{const m={t:'p',id:me,p:mine};if(hub)bc(m);else if(host&&host.open)try{host.send(m)}catch(e){}};
- const onMsg=(m,c)=>{if(!m||typeof m!=='object'||typeof m.id!=='string')return;
+ const onMsg=(m,c)=>{lastHeard=Date.now();if(!m||typeof m!=='object'||typeof m.id!=='string')return;
   if(m.t==='p'){st.set(m.id,{p:m.p&&typeof m.p==='object'?m.p:{},t:Date.now()});if(hub){c._id=m.id;bc(m,c)}}else if(m.t==='bye')st.delete(m.id)};
- const kill=()=>{clearTimeout(tmr);try{pr&&pr.destroy()}catch(e){}pr=null;host=null;hub=false};
- const retry=(ms)=>{kill();st.clear();setTimeout(beHub,ms)};
- function beHub(){pr=new Peer(HID,ICE);
-  pr.on('open',()=>{hub=true;roomState='ok';send()});
-  pr.on('connection',c=>{c.on('open',()=>{conns.add(c);c.send({t:'p',id:me,p:mine});for(const [k,v] of st)c.send({t:'p',id:k,p:v.p})});
+ const kill=()=>{clearTimeout(tmr);try{pr&&pr.destroy()}catch(e){}for(const c of conns)try{c.close()}catch(e){}conns.clear();pr=null;host=null;hub=false};
+ let gen=0;const retry=(ms)=>{kill();st.clear();tries++;if(tries>2&&roomState!=='ok')roomState='fail';const g=++gen;setTimeout(()=>{if(g===gen&&!pr)beHub()},ms)};
+ function beHub(){pr=new Peer(HID,ICE);const p0=pr;
+  tmr=setTimeout(()=>{if(pr===p0&&!hub)retry(1500)},10000);
+  pr.on('open',()=>{if(pr!==p0){try{p0.destroy()}catch(e){}return}clearTimeout(tmr);hub=true;tries=0;roomState='ok';send()});
+  pr.on('connection',c=>{if(pr!==p0||!hub){try{c.close()}catch(e){}return}c.on('open',()=>{conns.add(c);c.send({t:'p',id:me,p:mine});for(const [k,v] of st)c.send({t:'p',id:k,p:v.p})});
    c.on('data',m=>onMsg(m,c));c.on('close',()=>{conns.delete(c);if(c._id){st.delete(c._id);bc({t:'bye',id:c._id})}})});
-  pr.on('disconnected',()=>{if(hub)try{pr.reconnect()}catch(e){}});
-  pr.on('error',e=>{if(e.type==='unavailable-id'){kill();beClient()}else if(!hub){roomState='fail';retry(3000)}})}
- function beClient(){pr=new Peer(ICE);
-  pr.on('open',()=>{host=pr.connect(HID,{serialization:'json',reliable:true});
-   tmr=setTimeout(()=>{if(!host||!host.open){roomState='fail';retry(2500)}},12000);
-   host.on('open',()=>{clearTimeout(tmr);roomState='ok';send()});host.on('data',m=>onMsg(m,host));
-   host.on('close',()=>{if(roomState==='ok')roomState='wait';retry(300+Math.random()*1500)})});
-  pr.on('error',e=>{if(e.type==='peer-unavailable')retry(300+Math.random()*800);else{roomState='fail';retry(3000)}})}
+  pr.on('disconnected',()=>{if(pr===p0&&hub)try{pr.reconnect()}catch(e){retry(800)}});
+  pr.on('error',e=>{if(pr!==p0)return;if(e.type==='unavailable-id'){if(hub){conns.forEach(c=>{try{c.close()}catch(x){}});conns.clear();retry(500)}else{kill();beClient()}}else if(e.type==='peer-unavailable'||e.type==='webrtc'){}else retry(hub?800:2500)})}
+ function beClient(){pr=new Peer(ICE);const p0=pr;
+  pr.on('open',()=>{if(pr!==p0){try{p0.destroy()}catch(e){}return}const hc=host=pr.connect(HID,{serialization:'json',reliable:true});
+   tmr=setTimeout(()=>{if(!host||!host.open)retry(2500)},9000);
+   host.on('open',()=>{if(host!==hc){try{hc.close()}catch(e){}return}clearTimeout(tmr);tries=0;lastHeard=Date.now();roomState='ok';send()});host.on('data',m=>{if(host===hc)onMsg(m,hc)});
+   host.on('close',()=>{if(host!==hc)return;if(roomState==='ok')roomState='wait';retry(300+Math.random()*1500)})});
+  pr.on('error',e=>{if(pr!==p0)return;if(e.type==='peer-unavailable')retry(300+Math.random()*800);else retry(2500)})}
  room={isHub:()=>hub,
   peers(){const a=[{peer:me,sameTab:true,isMe:true,kind:'viewer',guest:false,by:null,presence:mine,updatedAt:Date.now()}];for(const [k,v] of st)if(k!==me)a.push({peer:k,sameTab:false,isMe:false,kind:'viewer',guest:false,by:null,presence:v.p,updatedAt:v.t});return a},
   presence(p){mine=Object.assign({},mine,p);for(const k in p)if(p[k]===null)delete mine[k];send();return Promise.resolve()}};
  addEventListener('pagehide',()=>{try{pr&&pr.destroy()}catch(e){}});
- setInterval(send,1000);
+ setInterval(()=>{send();if(!hub&&host&&host.open&&Date.now()-lastHeard>7000)retry(500)},1000);
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&roomState!=='idle'){if(hub&&pr&&pr.disconnected)try{pr.reconnect()}catch(e){retry(300)}else if(!hub&&!(host&&host.open))retry(200)}});
  if(typeof Peer==='undefined'){roomState='none';return}
  beHub()}
 function showShare(){const el=document.getElementById('share');if(!el)return;el.hidden=false;document.getElementById('shareUrl').textContent=location.href}
@@ -485,11 +487,12 @@ function draw(){
  else if(state==='lobby'){ctx.fillStyle='#120a28e6';ctx.fillRect(0,0,W,H);center('SALA EN LINEA',8,'#ffcc33',16);
   const lob=lobbyPeers(),inRace=PEERS.filter(p=>p.presence&&p.presence.m==='race').length;
   T('SALA '+roomCode,W/2,28,'#4cc9f0',8,'center');const dots='.'.repeat(1+Math.floor(tt*2)%3);
-  if(roomState==='fail'){center('NO SE PUDO ENTRAR A LA SALA',80,'#ff7a9c',8);center('REINTENTANDO'+dots,98,'#fff',6);center('SI SIGUE ASI, PRUEBA OTRA RED (WIFI / DATOS)',110,'#fff',6)}
+  if(roomState==='fail'){center('NO RESPONDE EL ANFITRION',76,'#ff7a9c',8);center('QUE TENGA EL JUEGO ABIERTO EN PANTALLA',94,'#fff',6);center('O PRUEBEN OTRA RED (WIFI / DATOS)',104,'#fff',6);center('REINTENTANDO'+dots,118,'#ffcc33',6)}
   else if(roomState!=='ok'||!myPeer)center('CONECTANDO A LA SALA'+dots,90,'#fff',8);
   else lob.slice(0,5).forEach((p,i)=>{const y=44+i*24,r=RACERS[clamp(p.presence.r|0,0,4)],me=p.sameTab;if(me){ctx.fillStyle='#ffcc3333';ctx.fillRect(30,y-3,W-60,22)}
    faceAt(r,40,y-1,18);T(r.name,66,y+4,r.color,8);T(p.presence.hub?'ANFITRION':'',W-36,y+4,'#ffcc33',6,'right');if(me)T('TU',W-36,y+12,'#fff',6,'right')});
   if(lob.length>5)center('+'+(lob.length-5)+' MAS ESPERANDO',160,'#aaa',6);
+  if(window.netInfo)center(window.netInfo(),214,'#6f6a90',6);
   const ok=roomState==='ok',host=ok&&room.isHub(),hubP=PEERS.find(p=>p.presence&&p.presence.hub),hubRacing=hubP&&hubP.presence.m==='race',bl=Math.floor(tt*2)%2;
   if(ok&&inRace)center(inRace+' EN CARRERA AHORA - ENTRAS EN LA SIGUIENTE',168,'#aaa',6);
   if(ok)center(host?(TOUCH?'BOTON A: EMPEZAR CARRERA':'ENTER: EMPEZAR CARRERA'):hubRacing?'CARRERA EN CURSO, ESPERA'+dots:'ESPERANDO AL ANFITRION'+dots,184,host&&bl?'#ffcc33':'#fff',8);
